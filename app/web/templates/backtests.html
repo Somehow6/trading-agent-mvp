@@ -1,0 +1,178 @@
+{% extends "base.html" %}
+
+{% block title %}回测实验{% endblock %}
+{% block eyebrow %}Historical Simulation{% endblock %}
+{% block page_title %}回测实验{% endblock %}
+{% block subline %}独立于今日研究主页的历史模拟工作区{% endblock %}
+{% block actions_label %}回测操作{% endblock %}
+{% block actions %}
+  <a class="button-link" href="/">今日研究</a>
+{% endblock %}
+
+{% block main %}
+  <section class="brief-hero">
+    <div class="brief-copy">
+      <p class="eyebrow">Backtest Workspace</p>
+      <h2>历史模拟与实验对比</h2>
+      <p class="brief-lead">
+        回测只使用 point-in-time 历史上下文，复用研究接口、策略和风控，但所有模拟结果写入 backtest 专属表。
+      </p>
+    </div>
+    <aside class="brief-console" aria-label="回测摘要">
+      <div>
+        <span>实验数</span>
+        <strong>{{ state.summary.experiment_count }}</strong>
+      </div>
+      <div>
+        <span>已完成</span>
+        <strong>{{ state.summary.finished_count }}</strong>
+      </div>
+      <div>
+        <span>最新状态</span>
+        <strong>{{ state.summary.latest_status }}</strong>
+      </div>
+      <div>
+        <span>最新收益</span>
+        <strong>
+          {% if state.summary.latest_return is not none %}
+            {{ "%.2f"|format((state.summary.latest_return | float) * 100) }}%
+          {% else %}
+            -
+          {% endif %}
+        </strong>
+      </div>
+    </aside>
+  </section>
+
+  <section class="section-block">
+    <div class="section-title">
+      <div>
+        <p class="eyebrow">New Experiment</p>
+        <h2>新建回测</h2>
+      </div>
+    </div>
+    <form class="backtest-form surface-panel" method="post" action="/backtests/run">
+      <div class="form-panel-head">
+        <div>
+          <p class="eyebrow">Configured Run</p>
+          <h3>参数化回测</h3>
+        </div>
+        <span class="pill neutral">User Parameters</span>
+      </div>
+      <div class="form-section-grid">
+        <fieldset class="form-fieldset primary-fields">
+          <legend>基础参数</legend>
+          <div class="form-grid two-col">
+            <label>
+              <span>实验名称</span>
+              <input name="name" type="text" value="{{ state.form_defaults.name }}" required />
+            </label>
+            <label>
+              <span>标的列表</span>
+              <input name="watchlist" type="text" value="{{ state.form_defaults.watchlist }}" placeholder="SPY,QQQ,NVDA" required />
+            </label>
+            <label>
+              <span>开始日期</span>
+              <input name="start_date" type="date" value="{{ state.form_defaults.start_date }}" required />
+            </label>
+            <label>
+              <span>结束日期</span>
+              <input name="end_date" type="date" value="{{ state.form_defaults.end_date }}" required />
+            </label>
+            <label>
+              <span>初始资金</span>
+              <input name="initial_cash" type="number" min="1" step="1000" value="{{ state.form_defaults.initial_cash }}" required />
+            </label>
+            <label>
+              <span>Benchmark</span>
+              <input name="benchmark_symbol" type="text" value="{{ state.form_defaults.benchmark_symbol }}" required />
+            </label>
+          </div>
+        </fieldset>
+
+        <fieldset class="form-fieldset">
+          <legend>交易假设</legend>
+          <div class="form-grid compact-fields">
+            <label>
+              <span>新闻窗口</span>
+              <input name="news_lookback_days" type="number" min="1" step="1" value="{{ state.form_defaults.news_lookback_days }}" required />
+            </label>
+            <label>
+              <span>单笔佣金</span>
+              <input name="commission_per_order" type="number" min="0" step="0.01" value="{{ state.form_defaults.commission_per_order }}" required />
+            </label>
+            <label>
+              <span>滑点 bps</span>
+              <input name="slippage_bps" type="number" min="0" step="0.1" value="{{ state.form_defaults.slippage_bps }}" required />
+            </label>
+            <label>
+              <span>最小订单金额</span>
+              <input name="min_order_notional" type="number" min="1" step="100" value="{{ state.form_defaults.min_order_notional }}" required />
+            </label>
+          </div>
+        </fieldset>
+
+        <fieldset class="form-fieldset">
+          <legend>风险约束</legend>
+          <div class="form-grid compact-fields">
+            <label>
+              <span>最大单笔金额</span>
+              <input name="max_single_order_notional" type="number" min="1" step="1000" value="{{ state.form_defaults.max_single_order_notional }}" required />
+            </label>
+            <label>
+              <span>单标的上限</span>
+              <input name="max_symbol_weight" type="number" min="0.01" max="1" step="0.01" value="{{ state.form_defaults.max_symbol_weight }}" required />
+            </label>
+            <label>
+              <span>总敞口上限</span>
+              <input name="max_portfolio_gross_exposure" type="number" min="0.01" max="1" step="0.01" value="{{ state.form_defaults.max_portfolio_gross_exposure }}" required />
+            </label>
+          </div>
+        </fieldset>
+      </div>
+      <div class="form-footer">
+        <label class="confirm-check">
+          <input name="seed_demo_data" type="checkbox" value="1" {% if state.form_defaults.seed_demo_data %}checked{% endif %} />
+          <span>补齐样例历史数据</span>
+        </label>
+        <button class="primary" type="submit">按参数运行回测</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="section-block">
+    <div class="section-title">
+      <div>
+        <p class="eyebrow">Experiments</p>
+        <h2>实验列表</h2>
+      </div>
+    </div>
+    <div class="surface-panel">
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>实验</th><th>状态</th><th>区间</th><th>策略</th><th>收益</th><th>回撤</th><th>Sharpe</th><th>质量</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in state.experiments %}
+              <tr>
+                <td><a href="{{ row.detail_url }}">{{ row.name }}</a></td>
+                <td><span class="pill {{ row.status }}">{{ row.status }}</span></td>
+                <td>{{ row.start_date }} - {{ row.end_date }}</td>
+                <td>{{ row.strategy_name }}</td>
+                <td class="numeric">{{ "%.2f"|format((row.metrics.total_return or 0) * 100) }}%</td>
+                <td class="numeric">{{ "%.2f"|format((row.metrics.max_drawdown or 0) * 100) }}%</td>
+                <td class="numeric">{{ row.metrics.sharpe or "-" }}</td>
+                <td><span class="pill {{ row.quality.status or 'pending' }}">{{ row.quality.status or "-" }}</span></td>
+              </tr>
+            {% else %}
+              <tr><td colspan="8" class="empty">还没有回测实验。填写上方参数后运行回测。</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+{% endblock %}

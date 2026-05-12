@@ -1,0 +1,138 @@
+{% extends "base.html" %}
+
+{% block title %}回测详情{% endblock %}
+{% block eyebrow %}回测详情{% endblock %}
+{% block page_title %}{{ state.experiment.name }}{% endblock %}
+{% block subline %}
+  {{ state.experiment.start_date }} - {{ state.experiment.end_date }} · {{ state.experiment.strategy_name }}
+{% endblock %}
+{% block actions_label %}回测详情操作{% endblock %}
+{% block actions %}
+  <a class="button-link" href="/backtests">回测实验</a>
+  <a class="button-link" href="{{ state.experiment.markdown_url }}" target="_blank" rel="noreferrer">Markdown</a>
+  <a class="button-link" href="/">今日研究</a>
+{% endblock %}
+
+{% block main %}
+  {% set metrics = state.experiment.metrics %}
+  <section class="insight-strip" aria-label="回测指标">
+    <div class="metric"><span>期末权益</span><strong>${{ "%.2f"|format(metrics.final_equity or 0) }}</strong></div>
+    <div class="metric"><span>总收益</span><strong>{{ "%.2f"|format((metrics.total_return or 0) * 100) }}%</strong></div>
+    <div class="metric"><span>最大回撤</span><strong>{{ "%.2f"|format((metrics.max_drawdown or 0) * 100) }}%</strong></div>
+    <div class="metric"><span>Sharpe</span><strong>{{ metrics.sharpe or "-" }}</strong></div>
+    <div class="metric"><span>成交</span><strong>{{ metrics.trade_count or 0 }}</strong></div>
+  </section>
+
+  <section class="section-block">
+    <div class="section-title">
+      <div>
+        <p class="eyebrow">质量检查</p>
+        <h2>报告质量与数据隔离</h2>
+      </div>
+      <span class="pill {{ state.experiment.quality.status or 'pending' }}">{{ state.experiment.quality.status or "-" }}</span>
+    </div>
+    <div class="research-grid">
+      <article class="surface-panel">
+        <div class="panel-head">
+          <div>
+            <h2>数据策略</h2>
+            <p>回测与当前研究、真实订单隔离</p>
+          </div>
+        </div>
+        <dl class="facts compact">
+          <dt>行情</dt><dd>{{ state.experiment.data_policy.market_data_rule }}</dd>
+          <dt>新闻</dt><dd>{{ state.experiment.data_policy.news_rule }}</dd>
+          <dt>执行</dt><dd>{{ state.experiment.data_policy.execution_rule }}</dd>
+          <dt>污染真实表</dt><dd>{{ state.experiment.data_policy.live_tables_polluted }}</dd>
+        </dl>
+      </article>
+      <article class="surface-panel">
+        <div class="panel-head">
+          <div>
+            <h2>质量检查</h2>
+            <p>{{ state.experiment.quality.expectation or "-" }}</p>
+          </div>
+        </div>
+        <div class="guard-checks">
+          {% for check in state.experiment.quality.checks or [] %}
+            <span class="{{ 'pass' if check.status == 'pass' else 'fail' }}">{{ check.name }}</span>
+          {% else %}
+            <span class="fail">尚未生成质量检查</span>
+          {% endfor %}
+        </div>
+      </article>
+      <article class="surface-panel">
+        <div class="panel-head">
+          <div>
+            <h2>实验参数</h2>
+            <p>{{ state.experiment.name }}</p>
+          </div>
+        </div>
+        {% set params = state.experiment.parameters %}
+        <dl class="facts compact">
+          <dt>标的</dt><dd>{{ state.experiment.watchlist | join(", ") }}</dd>
+          <dt>初始资金</dt><dd>${{ "%.2f"|format(state.experiment.initial_cash or 0) }}</dd>
+          <dt>Benchmark</dt><dd>{{ params.benchmark_symbol or "-" }}</dd>
+          <dt>新闻窗口</dt><dd>{{ params.news_lookback_days or "-" }} 天</dd>
+          <dt>单笔佣金</dt><dd>${{ "%.2f"|format(params.commission_per_order or 0) }}</dd>
+          <dt>滑点</dt><dd>{{ params.slippage_bps or 0 }} bps</dd>
+          <dt>最小订单</dt><dd>${{ "%.2f"|format(params.min_order_notional or 0) }}</dd>
+          <dt>最大单笔</dt><dd>${{ "%.2f"|format(params.max_single_order_notional or 0) }}</dd>
+          <dt>单标的上限</dt><dd>{{ "%.0f"|format((params.max_symbol_weight or 0) * 100) }}%</dd>
+          <dt>总敞口上限</dt><dd>{{ "%.0f"|format((params.max_portfolio_gross_exposure or 0) * 100) }}%</dd>
+        </dl>
+      </article>
+    </div>
+  </section>
+
+  <section class="section-block">
+    <div class="section-title">
+      <div>
+        <p class="eyebrow">Report</p>
+        <h2>回测报告</h2>
+      </div>
+    </div>
+    <article class="surface-panel">
+      <pre class="summary">{{ state.experiment.report_markdown }}</pre>
+    </article>
+  </section>
+
+  <section class="section-block">
+    <div class="section-title">
+      <div>
+        <p class="eyebrow">Replay Timeline</p>
+        <h2>决策时间线</h2>
+      </div>
+    </div>
+    <div class="surface-panel">
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>时间</th><th>权益</th><th>信号</th><th>目标权重</th><th>订单</th><th>研究摘要</th></tr>
+          </thead>
+          <tbody>
+            {% for row in state.steps %}
+              {% set signal = row.signals[0] if row.signals else {} %}
+              <tr>
+                <td>{{ row.as_of }}</td>
+                <td class="numeric">${{ "%.2f"|format(row.equity) }}</td>
+                <td>{{ signal.signal or "-" }}</td>
+                <td class="numeric">{{ "%.2f"|format(signal.target_weight or 0) }}</td>
+                <td>
+                  {% for order in row.orders %}
+                    {{ order.symbol }} {{ order.side }} {{ order.status }}{% if not loop.last %}<br>{% endif %}
+                  {% else %}
+                    -
+                  {% endfor %}
+                </td>
+                <td>{{ row.research_output.daily_summary }}</td>
+              </tr>
+            {% else %}
+              <tr><td colspan="6" class="empty">没有回测步骤。</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+{% endblock %}

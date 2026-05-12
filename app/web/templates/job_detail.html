@@ -1,0 +1,143 @@
+{% extends "base.html" %}
+
+{% block title %}任务详情{% if state.job %} · #{{ state.job.id }}{% endif %}{% endblock %}
+{% block head_extra %}
+  <script defer src="{{ url_for('static', path='dashboard.js') }}?v=20260509b"></script>
+{% endblock %}
+{% block eyebrow %}Job Run Detail{% endblock %}
+{% block page_title %}任务详情{% endblock %}
+{% block subline %}
+  {% if state.job %}#{{ state.job.id }} · {{ action_label(state.job.job_type) }}{% else %}未找到任务{% endif %}
+{% endblock %}
+{% block actions_label %}任务详情导航{% endblock %}
+{% block actions %}
+  <a class="button-link" href="/">返回研究日报</a>
+  {% if state.job and state.job.cycle_id %}
+    <a class="button-link" href="/cycles/{{ state.job.cycle_id }}">查看关联批次</a>
+  {% endif %}
+  {% if state.job %}
+    <a class="button-link" href="/api/jobs/{{ state.job.id }}">查看 JSON</a>
+  {% endif %}
+{% endblock %}
+
+{% block main %}
+      <section class="section-title">
+        <div>
+          <h2>任务运行记录</h2>
+          <p>查看网页触发任务的状态、耗时、错误和输出摘要。</p>
+        </div>
+      </section>
+
+      {% if state.job %}
+        <section class="grid">
+          <article class="panel">
+            <div class="panel-head">
+              <div>
+                <h2>状态</h2>
+                <p>后台任务生命周期</p>
+              </div>
+              <span id="job-status-pill" class="pill {{ state.job.status }}">{{ state.job.status_label }}</span>
+            </div>
+	            <dl class="facts">
+	              <dt>任务编号</dt><dd>#{{ state.job.id }}</dd>
+	              <dt>任务类型</dt><dd>{{ state.job.job_type_label }}</dd>
+	              <dt>尝试次数</dt><dd>{{ state.job.attempt_count }}/{{ state.job.max_attempts }}</dd>
+	              <dt>超时阈值</dt><dd>{{ state.job.timeout_seconds }} 秒</dd>
+	              <dt>创建时间</dt><dd>{{ state.job.created_at }}</dd>
+	              <dt>开始时间</dt><dd>{{ state.job.started_at or "-" }}</dd>
+	              <dt>最近心跳</dt><dd>{{ state.job.heartbeat_at or "-" }}</dd>
+	              <dt>下次重试</dt><dd>{{ state.job.next_run_at or "-" }}</dd>
+	              <dt>结束时间</dt><dd>{{ state.job.ended_at or "-" }}</dd>
+	            </dl>
+          </article>
+
+          <article class="panel">
+            <div class="panel-head">
+              <div>
+                <h2>关联</h2>
+                <p>任务产生或使用的业务批次</p>
+              </div>
+            </div>
+            <dl class="facts">
+	              <dt>关联批次</dt>
+              <dd class="mono">
+                {% if state.job.cycle_id %}
+                  <a href="/cycles/{{ state.job.cycle_id }}">{{ state.job.cycle_id }}</a>
+                {% else %}
+                  -
+                {% endif %}
+	              </dd>
+	              <dt>来源任务</dt>
+	              <dd>
+	                {% if state.job.parent_job_id %}
+	                  <a href="/jobs/{{ state.job.parent_job_id }}">#{{ state.job.parent_job_id }}</a>
+	                {% else %}
+	                  -
+	                {% endif %}
+	              </dd>
+	              <dt>锁持有者</dt><dd class="mono">{{ state.job.locked_by or "-" }}</dd>
+	              <dt>锁过期</dt><dd>{{ state.job.lock_expires_at or "-" }}</dd>
+	              <dt>错误信息</dt><dd>{{ state.job.error or "-" }}</dd>
+	            </dl>
+	          </article>
+	        </section>
+
+          {% set progress = state.job.progress %}
+          <section class="panel" id="job-progress-panel" data-job-detail-id="{{ state.job.id }}">
+            <div class="panel-head">
+              <div>
+                <h2>实时进度</h2>
+                <p id="job-progress-message">{{ progress.message }}</p>
+              </div>
+              <strong id="job-progress-percent" class="progress-percent">{{ progress.percent }}%</strong>
+            </div>
+            <div class="progress-meter progress-meter-large" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ progress.percent }}">
+              <span id="job-progress-fill" style="width: {{ progress.percent }}%"></span>
+            </div>
+            <div class="progress-copy progress-copy-large">
+              <strong id="job-progress-label">{{ progress.current_step_label }}</strong>
+              <span>{{ progress.updated_at or "-" }}</span>
+            </div>
+            <ol class="progress-steps" id="job-progress-steps">
+              {% for step in progress.steps %}
+                <li class="progress-step {{ step.status }}">
+                  <span class="progress-dot"></span>
+                  <div>
+                    <strong>{{ step.label }}</strong>
+                    <p>{{ step.message or step.updated_at or "" }}</p>
+                  </div>
+                  <span class="progress-step-percent">{{ step.percent }}%</span>
+                </li>
+              {% endfor %}
+            </ol>
+          </section>
+
+	        {% if state.job.can_rerun %}
+	          <section class="panel">
+	            <div class="panel-head">
+	              <div>
+	                <h2>任务操作</h2>
+	                <p>基于同一任务类型创建一条新的后台任务。</p>
+	              </div>
+	              <form class="inline-form" method="post" action="{{ state.job.retry_url }}">
+	                <button class="accent" type="submit">重跑任务</button>
+	              </form>
+	            </div>
+	          </section>
+	        {% endif %}
+
+	        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>任务输出</h2>
+              <p>保存到 job_runs.result_json 的结果摘要</p>
+            </div>
+          </div>
+          <pre class="json-block">{{ json_pretty(state.result_json) }}</pre>
+        </section>
+      {% else %}
+        <section class="panel">
+          <p class="empty">没有找到这个任务。</p>
+        </section>
+      {% endif %}
+{% endblock %}

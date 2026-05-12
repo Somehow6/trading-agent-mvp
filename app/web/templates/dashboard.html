@@ -1,0 +1,953 @@
+{% extends "base.html" %}
+
+{% block title %}工程化投资委员会{% endblock %}
+{% block head_extra %}
+  <script defer src="{{ url_for('static', path='dashboard.js') }}?v=20260510b"></script>
+{% endblock %}
+{% block eyebrow %}投研控制台{% endblock %}
+{% block page_title %}工程化投资委员会{% endblock %}
+{% block subline %}
+  {{ state.config.trading_mode }} · {{ state.config.llm_provider }} / {{ state.config.llm_model }} · 行情源 {{ state.config.alpaca_data_feed }}
+{% endblock %}
+{% block actions_label %}研究任务操作{% endblock %}
+{% block actions %}
+  <a class="button-link" href="/backtests">回测系统</a>
+  <form method="post" action="/actions/daily_report">
+    <button class="primary" type="submit">生成日报</button>
+  </form>
+  <form method="post" action="/actions/research">
+    <button type="submit">运行研究链路</button>
+  </form>
+  <form method="post" action="/actions/news_documents">
+    <button type="submit">抓取正文</button>
+  </form>
+  <form method="post" action="/actions/evaluation">
+    <button type="submit">研究评估</button>
+  </form>
+{% endblock %}
+
+{% block main %}
+  {% set report_events = state.report_context.events or [] %}
+  {% set report_signals = state.report_context.signals or [] %}
+  {% set report_documents = state.report_context.documents or state.recent.news_documents %}
+  {% set document_coverage = state.report_context.document_coverage or {} %}
+  {% set structured_report = state.report_context.structured_report or {} %}
+  {% set structured_conclusions = structured_report.get("core_conclusions", []) %}
+  {% set pre_report_validation = state.report_context.pre_report_validation or state.report_context.research_validation or {} %}
+  {% set report_validation = state.report_context.report_validation or {} %}
+  {% set available_workflows = state.report_context.available_workflows or [] %}
+  {% set source_audit = state.report_context.source_audit or state.latest_research.source_audit or [] %}
+  {% set source_audit_summary = state.report_context.source_audit_summary or state.latest_research.source_audit_summary or {} %}
+  {% set risk = state.latest_research.risk_assessment %}
+  {% set committee_loop = state.committee_loop %}
+  {% set committee_decision = committee_loop.decision %}
+
+  <div class="dashboard-shell" id="dashboard-shell">
+    <aside class="dashboard-toc" aria-label="研究日报目录">
+      <div class="toc-card">
+        <div class="toc-head">
+          <p class="eyebrow">目录</p>
+          <button class="toc-toggle" type="button" data-toc-toggle aria-expanded="true" aria-controls="dashboard-toc-nav">
+            <span data-toc-toggle-label>收起目录</span>
+          </button>
+        </div>
+        <nav id="dashboard-toc-nav">
+          {% for item in state.dashboard_nav %}
+            <a href="{{ item.href }}">
+              <span>{{ "%02d"|format(loop.index) }}</span>
+              <strong>{{ item.label }}</strong>
+              <small>{{ item.meta }}</small>
+            </a>
+          {% endfor %}
+        </nav>
+      </div>
+    </aside>
+
+    <div class="dashboard-content">
+  <section id="overview" class="brief-hero">
+    <div class="brief-copy">
+      <div class="watchlist">
+        {% for symbol in state.config.watchlist %}
+          <span>{{ symbol }}</span>
+        {% endfor %}
+      </div>
+      <p class="eyebrow">今日决策</p>
+      <h2>{{ committee_decision.symbol }} · {{ committee_decision.rating }} · 目标仓位 {{ committee_decision.target_weight_label }}</h2>
+      <p class="brief-lead">
+        今日动作：{{ committee_decision.action }} 依据：证据质量 {{ evidence_quality_label(committee_loop.evidence_gate) }}，风险检查 {{ risk_review_label(committee_loop.risk_gate) }}。纠错规则：若真实表现偏离、证据不足或风险升高，下一轮降低暴露并重新回测。
+      </p>
+      <div class="brief-meta">
+        <span>{{ state.brief.report_date }}</span>
+        <span>{{ state.brief.report_type }}</span>
+        <span>{{ state.brief.created_at }}</span>
+      </div>
+    </div>
+
+    <aside class="brief-console" aria-label="研究快照">
+      <div>
+        <span>投委会评级</span>
+        <strong>{{ committee_decision.rating }}</strong>
+      </div>
+      <div>
+        <span>目标仓位</span>
+        <strong>{{ committee_decision.target_weight_label }}</strong>
+      </div>
+      <div>
+        <span>关联批次</span>
+        <strong class="mono">
+          {% if state.brief.cycle_id %}
+            <a href="/cycles/{{ state.brief.cycle_id }}">{{ state.brief.cycle_id }}</a>
+          {% else %}
+            -
+          {% endif %}
+        </strong>
+      </div>
+      <div>
+        <span>闭环分数</span>
+        <strong>{{ committee_loop.score }}/100</strong>
+      </div>
+    </aside>
+  </section>
+
+  <section class="insight-strip" aria-label="研究覆盖度">
+    {% for item in state.brief.stats %}
+      <div class="metric">
+        <span>{{ item.label }}</span>
+        <strong>{{ item.value }}</strong>
+      </div>
+    {% endfor %}
+  </section>
+
+  <section id="committee" class="section-block">
+    <div class="section-title">
+      <div>
+        <p class="eyebrow">投资委员会</p>
+        <h2>决策闭环</h2>
+        <p>把研究、结论、仓位、回测、真实表现和反馈改进放到同一个控制回路里。</p>
+      </div>
+      <div class="section-actions">
+        {% if state.selected_report %}
+          <button class="primary" type="button" data-report-open>打开研究报告</button>
+        {% endif %}
+        <details class="report-picker">
+          <summary>历史报告</summary>
+          <ol class="report-list">
+            {% for row in state.recent.report_list %}
+              <li>
+                <a class="report-link {% if row.selected %}active{% endif %}" href="{{ row.url }}">
+                  <span class="report-date">{{ row.report_date }}</span>
+                  <span class="report-title">{{ row.display_title or row.title }}</span>
+                  <span class="report-subtitle">{{ row.report_type }} · #{{ row.id }}</span>
+                </a>
+              </li>
+            {% else %}
+              <li class="empty">暂无历史报告。</li>
+            {% endfor %}
+          </ol>
+        </details>
+      </div>
+    </div>
+
+    <div class="committee-grid">
+      <article class="committee-decision">
+        <p class="eyebrow">当前结论</p>
+        <h3>{{ committee_decision.symbol }} · {{ committee_decision.rating }}</h3>
+        <p>{{ committee_decision.action }}</p>
+        <dl class="facts compact">
+          <dt>置信度</dt><dd>{{ "%.2f"|format(committee_decision.confidence or 0) }}</dd>
+          <dt>目标仓位</dt><dd>{{ committee_decision.target_weight_label }}</dd>
+          <dt>证据质量</dt><dd><span class="pill {{ committee_loop.evidence_gate.status }}">{{ evidence_quality_label(committee_loop.evidence_gate) }}</span></dd>
+          <dt>风险检查</dt><dd><span class="pill {{ committee_loop.risk_gate.status }}">{{ risk_review_label(committee_loop.risk_gate) }}</span></dd>
+        </dl>
+        <p class="muted">{{ committee_decision.thesis }}</p>
+      </article>
+
+      <article class="surface-panel">
+        <div class="panel-head">
+          <div>
+            <h2>控制回路</h2>
+            <p>每个阶段必须有状态、证据和下一步动作</p>
+          </div>
+          <span class="pill {{ 'ok' if committee_loop.score >= 80 else 'warn' }}">{{ committee_loop.score }}/100</span>
+        </div>
+        <ol class="loop-steps">
+          {% for stage in committee_loop.stages %}
+            <li class="{{ stage.status }}">
+              <span>{{ loop.index }}</span>
+              <div>
+                <strong>{{ stage.label }} · {{ status_label(stage.status) }}</strong>
+                <p>{{ stage.summary }}</p>
+              </div>
+              <small>{{ stage.artifact }}</small>
+            </li>
+          {% endfor %}
+        </ol>
+      </article>
+    </div>
+
+    <div class="research-grid">
+      <article class="surface-panel">
+        <div class="panel-head">
+          <div>
+            <h2>仓位、回测与真实表现</h2>
+            <p>仓位建议必须同时接受历史实验和真实表现反馈</p>
+          </div>
+        </div>
+        <dl class="facts compact">
+          <dt>仓位计划</dt><dd>{{ committee_loop.position_plan.summary }}</dd>
+          <dt>最新回测</dt>
+          <dd>
+            {% if committee_loop.backtest.detail_url %}
+              <a href="{{ committee_loop.backtest.detail_url }}">{{ committee_loop.backtest.summary }}</a>
+            {% else %}
+              {{ committee_loop.backtest.summary }}
+            {% endif %}
+          </dd>
+          <dt>真实表现</dt><dd>{{ committee_loop.live_performance.summary }}</dd>
+        </dl>
+      </article>
+
+      <article class="surface-panel">
+        <div class="panel-head">
+          <div>
+            <h2>反馈改进</h2>
+            <p>下一轮研究、回测和执行要改什么</p>
+          </div>
+          <span class="pill {{ committee_loop.feedback.status }}">{{ status_label(committee_loop.feedback.status) }}</span>
+        </div>
+        <ul class="action-list">
+          {% for item in committee_loop.feedback.improvements %}
+            <li>{{ item }}</li>
+          {% endfor %}
+        </ul>
+      </article>
+    </div>
+  </section>
+
+  <section id="brief" class="section-block">
+    <div class="section-title">
+      <div>
+        <p class="eyebrow">核心简报</p>
+        <h2>核心结论</h2>
+      </div>
+      {% if state.selected_report and state.selected_report.cycle_url %}
+        <a class="button-link" href="{{ state.selected_report.cycle_url }}">查看批次</a>
+      {% endif %}
+    </div>
+    <div class="conclusion-grid">
+      {% for item in state.brief.conclusions %}
+        <article class="conclusion-item">
+          <div class="conclusion-top">
+            <span>{{ item.label }}</span>
+            <small>{{ item.meta }}</small>
+          </div>
+          <p>{{ item.text }}</p>
+        </article>
+      {% endfor %}
+    </div>
+  </section>
+
+  {% if state.selected_report %}
+    <dialog class="report-dialog" data-report-dialog aria-label="研究报告">
+      <article class="report-reader">
+        <div class="reader-head">
+          <div class="reader-title-row">
+            <div>
+              <p class="eyebrow">研究报告</p>
+              <h2>{{ state.selected_report.display_title or state.selected_report.title }}</h2>
+              <div class="report-meta">
+                <span>{{ state.selected_report.report_type }}</span>
+                {% if state.selected_report.cycle_url %}
+                  <a href="{{ state.selected_report.cycle_url }}">{{ state.selected_report.cycle_id }}</a>
+                {% else %}
+                  <span>{{ state.selected_report.cycle_id or "无关联批次" }}</span>
+                {% endif %}
+                <span>{{ state.selected_report.created_at }}</span>
+              </div>
+              <div class="chips">
+                <a href="{{ state.selected_report.markdown_url }}" target="_blank" rel="noreferrer">Markdown</a>
+                <a href="{{ state.selected_report.html_url }}" target="_blank" rel="noreferrer">HTML</a>
+              </div>
+            </div>
+            <button class="compact" type="button" data-report-close>关闭</button>
+          </div>
+        </div>
+        <div class="markdown-body">
+          {{ render_markdown(state.selected_report.content) }}
+        </div>
+      </article>
+    </dialog>
+  {% endif %}
+
+  <section id="source-audit" class="section-block">
+    <div class="section-title">
+      <div>
+        <p class="eyebrow">数据质量</p>
+        <h2>数据质量审计</h2>
+        <p>先看这次研究实际用了哪些信源、哪些源失败或缺 key，再阅读结论。</p>
+      </div>
+    </div>
+    <div class="research-grid">
+      <article class="surface-panel">
+        <div class="panel-head">
+          <div>
+            <h2>信源健康</h2>
+            <p>配置状态、抓取数量和最终入选数量</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>信源</th><th>状态</th><th>抓取</th><th>入选</th><th>说明</th></tr>
+            </thead>
+            <tbody>
+              {% for row in source_audit %}
+                <tr>
+                  <td>{{ row.source }}</td>
+                  <td><span class="pill {{ row.status }}">{{ status_label(row.status) }}</span></td>
+                  <td class="numeric">{{ row.fetched_items or 0 }}</td>
+                  <td class="numeric">{{ row.selected_items or 0 }}</td>
+                  <td>{{ row.error or row.provider or "-" }}</td>
+                </tr>
+              {% else %}
+                <tr><td colspan="5" class="empty">当前报告没有保存信源审计。请重新生成日报。</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </article>
+
+      <article class="surface-panel">
+        <div class="panel-head">
+          <div>
+            <h2>证据新鲜度</h2>
+            <p>区分本批次正文和历史资料补齐</p>
+          </div>
+        </div>
+        <dl class="facts compact">
+          <dt>成功信源</dt><dd>{{ (source_audit_summary.ok_sources or []) | join(" · ") or "-" }}</dd>
+          <dt>失败信源</dt><dd>{{ (source_audit_summary.failed_sources or []) | join(" · ") or "无" }}</dd>
+          <dt>缺 Key</dt><dd>{{ (source_audit_summary.missing_key_sources or []) | join(" · ") or "无" }}</dd>
+          <dt>本批次入选</dt><dd>{{ document_coverage.selected_cycle_document_count or 0 }}</dd>
+          <dt>历史回填</dt><dd>{{ document_coverage.backfill_document_count or 0 }}</dd>
+          <dt>最旧回填</dt><dd>{{ document_coverage.backfill_oldest_fetched_at or "-" }}</dd>
+        </dl>
+        {% if source_audit_summary.uses_mock or document_coverage.uses_backfill_documents %}
+          <div class="guard-checks">
+            {% if source_audit_summary.uses_mock %}<span class="fail">本次使用了 Mock 新闻回退</span>{% endif %}
+            {% if document_coverage.uses_backfill_documents %}<span class="fail">报告包含历史回填资料</span>{% endif %}
+          </div>
+        {% endif %}
+      </article>
+    </div>
+  </section>
+
+  <section id="evidence" class="section-block">
+    <div class="section-title">
+      <div>
+        <p class="eyebrow">证据与影响</p>
+        <h2>证据与影响路径</h2>
+        <p>把结构化事件、策略信号和正文证据放在同一个研究语境中，而不是拆成互不相干的后台表。</p>
+      </div>
+    </div>
+
+    <div class="research-grid">
+      <article class="surface-panel">
+        <div class="panel-head">
+          <div>
+            <h2>事件影响</h2>
+            <p>日报引用的结构化事件</p>
+          </div>
+        </div>
+        <div class="impact-list">
+          {% for row in report_events[:6] %}
+            <div class="impact-row">
+              <div class="impact-symbol">{{ row.evidence_id or ("E" ~ loop.index) }} · {{ row.symbol or "全局" }}</div>
+              <div>
+                <div class="impact-meta">
+                  <span>{{ row.event_type }}</span>
+                  <span>{{ row.direction }}</span>
+                  <span>{{ row.confidence }}</span>
+                </div>
+                <p>{{ row.summary }}</p>
+                <div class="chips">
+                  {% for flag in row.risk_flags %}
+                    <span>{{ flag }}</span>
+                  {% endfor %}
+                </div>
+              </div>
+            </div>
+          {% else %}
+            <p class="empty">当前日报没有保存结构化事件上下文。</p>
+          {% endfor %}
+        </div>
+      </article>
+
+      <article class="surface-panel">
+        <div class="panel-head">
+          <div>
+            <h2>策略含义</h2>
+            <p>当前只映射到 QQQ 目标仓位，其他标的用于解释风险</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>标的</th><th>信号</th><th>目标权重</th><th>置信度</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in report_signals[:8] %}
+                <tr>
+                  <td>{{ row.symbol }}</td>
+                  <td>{{ row.signal }}</td>
+                  <td class="numeric">{{ "%.2f"|format(row.target_weight) }}</td>
+                  <td class="numeric">{{ "%.2f"|format(row.confidence) }}</td>
+                </tr>
+              {% else %}
+                <tr><td colspan="4" class="empty">当前日报没有保存策略信号上下文。</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </article>
+    </div>
+
+    <div class="section-title compact-title">
+      <div>
+        <h2>证据台账</h2>
+        <p>
+          {{ state.counts.news_documents }} 条正文记录；当前报告引用 {{ document_coverage.selected_document_count or (report_documents | length) }} 条，
+          本批次正文 {{ document_coverage.cycle_document_count or 0 }} 条。
+        </p>
+      </div>
+    </div>
+    <div class="coverage-grid">
+      <article>
+        <span>来源分布</span>
+        <strong>
+          {% for source, count in (document_coverage.source_counts or {}).items() %}
+            {{ source }} {{ count }}{% if not loop.last %} · {% endif %}
+          {% else %}
+            -
+          {% endfor %}
+        </strong>
+      </article>
+      <article>
+        <span>标的覆盖</span>
+        <strong>
+          {% for symbol, count in (document_coverage.symbol_counts or {}).items() %}
+            {{ symbol }} {{ count }}{% if not loop.last %} · {% endif %}
+          {% else %}
+            -
+          {% endfor %}
+        </strong>
+      </article>
+      <article>
+        <span>缺失标的</span>
+        <strong>
+          {% for symbol in document_coverage.missing_symbols or [] %}
+            {{ symbol }}{% if not loop.last %} · {% endif %}
+          {% else %}
+            无
+          {% endfor %}
+        </strong>
+      </article>
+    </div>
+    <div class="evidence-ledger">
+      {% for row in report_documents[:10] %}
+        <article class="evidence-card">
+          <div class="evidence-source">
+            <span>{{ row.symbol or "全局" }}</span>
+            <span>{{ row.document_type }}</span>
+            <span class="pill {{ row.evidence_scope or 'current_cycle' }}">{{ status_label(row.evidence_scope or 'current_cycle') }}</span>
+            <span class="pill {{ row.status }}">{{ status_label(row.status) }}</span>
+          </div>
+          <h3>
+            {% if row.url %}
+              <a href="{{ row.url }}" target="_blank" rel="noreferrer">{{ row.title }}</a>
+            {% else %}
+              {{ row.title }}
+            {% endif %}
+          </h3>
+          <p>{{ row.summary or row.error or "暂无摘要。" }}</p>
+          <div class="chips">
+            {% if row.evidence_id or row.id %}<span>{{ row.evidence_id or ("D" ~ row.id) }}</span>{% endif %}
+            <span>{{ row.source }}</span>
+            <span>{{ row.word_count or 0 }} words</span>
+          </div>
+          {% for evidence in (row.evidence_json or [])[:2] %}
+            <blockquote>{{ evidence.snippet }}</blockquote>
+          {% endfor %}
+        </article>
+      {% else %}
+        <p class="empty">还没有正文证据。点击“抓取正文”后会从最近新闻和 SEC 文件生成。</p>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section id="signals" class="section-block">
+    <div class="section-title">
+      <div>
+        <p class="eyebrow">研究链路</p>
+        <h2>研究链路状态</h2>
+      </div>
+      {% if state.latest_run %}
+        <span class="pill {{ state.latest_run.status }}">{{ status_label(state.latest_run.status) }}</span>
+      {% endif %}
+    </div>
+
+    <div class="research-grid wide-left">
+      <article class="surface-panel">
+        <div class="panel-head">
+          <div>
+            <h2>Agent 流程</h2>
+            <p>多 Agent 研究链路的每一步状态</p>
+          </div>
+        </div>
+        {% if state.latest_research.agent_trace %}
+          <ol class="trace">
+            {% for item in state.latest_research.agent_trace %}
+              <li>
+                <div class="trace-top">
+                  <span class="trace-agent">{{ agent_label(item.agent) }}</span>
+                  <span class="pill {{ item.status }}">{{ status_label(item.status) }}</span>
+                </div>
+                <p>{{ item.summary }}</p>
+              </li>
+            {% endfor %}
+          </ol>
+        {% else %}
+          <p class="empty">还没有保存 Agent 流程。</p>
+        {% endif %}
+      </article>
+
+      <article class="surface-panel">
+        <div class="panel-head">
+          <div>
+            <h2>风险评估</h2>
+            <p>风险 Agent 输出的综合判断</p>
+          </div>
+        </div>
+        {% if risk %}
+          <dl class="facts compact">
+            <dt>等级</dt><dd>{{ risk.overall_risk_level }}</dd>
+            <dt>置信度</dt><dd>{{ risk.confidence }}</dd>
+            <dt>暴露系数</dt><dd>{{ risk.exposure_modifier }}</dd>
+          </dl>
+          <div class="chips">
+            {% for flag in risk.risk_flags %}
+              <span>{{ flag }}</span>
+            {% endfor %}
+          </div>
+        {% else %}
+          <p class="empty">还没有风险评估。</p>
+        {% endif %}
+      </article>
+    </div>
+
+    <div class="research-grid">
+      <article class="surface-panel">
+        <div class="panel-head">
+          <div>
+            <h2>最新运行</h2>
+            <p>最近一次策略链路执行记录</p>
+          </div>
+        </div>
+        {% if state.latest_run %}
+          <dl class="facts">
+            <dt>批次</dt>
+            <dd class="mono"><a href="/cycles/{{ state.latest_run.cycle_id }}">{{ state.latest_run.cycle_id }}</a></dd>
+            <dt>模式</dt><dd>{{ state.latest_run.mode }}</dd>
+            <dt>开始</dt><dd>{{ state.latest_run.started_at }}</dd>
+            <dt>结束</dt><dd>{{ state.latest_run.ended_at or "运行中" }}</dd>
+          </dl>
+        {% else %}
+          <p class="empty">还没有策略运行记录。</p>
+        {% endif %}
+      </article>
+
+      <article class="surface-panel">
+        <div class="panel-head">
+          <div>
+            <h2>研究摘要</h2>
+            <p>ResearchGraph 生成的中文盘前/盘中摘要</p>
+          </div>
+        </div>
+        {% if state.latest_research.daily_summary %}
+          <pre class="summary">{{ state.latest_research.daily_summary }}</pre>
+        {% else %}
+          <p class="empty">还没有研究摘要。</p>
+        {% endif %}
+      </article>
+    </div>
+  </section>
+
+  <section id="workbench" class="section-block">
+    <div class="section-title">
+      <div>
+        <p class="eyebrow">研究工作台</p>
+        <h2>验证、记忆与评估</h2>
+        <p>把研究过程、结构化结论、thesis 复盘和评估结果集中在报告之后。</p>
+      </div>
+    </div>
+
+    <div class="research-grid">
+      <article class="surface-panel">
+        <div class="panel-head">
+          <div>
+            <h2>结构化结论</h2>
+            <p>日报生成前后的可审计结论 payload</p>
+          </div>
+          {% if structured_report.status %}
+            <span class="pill {{ structured_report.status }}">{{ structured_report.status }}</span>
+          {% endif %}
+        </div>
+        <div class="impact-list">
+          {% for row in structured_conclusions[:5] %}
+            <div class="impact-row">
+              <div class="impact-symbol">{{ row.symbol }} · {{ row.materiality_level or "unknown" }}</div>
+              <div>
+                <div class="impact-meta">
+                  <span>{{ row.direction }}</span>
+                  <span>{{ row.evidence_strength }}</span>
+                  <span>{{ "%.2f"|format(row.confidence or 0) }}</span>
+                </div>
+                <p>{{ row.summary }}</p>
+                <div class="chips">
+                  {% for evidence_id in row.evidence_ids[:4] %}
+                    <span>{{ evidence_id }}</span>
+                  {% endfor %}
+                </div>
+              </div>
+            </div>
+          {% else %}
+            <p class="empty">生成日报后会保存结构化结论。</p>
+          {% endfor %}
+        </div>
+      </article>
+
+      <article class="surface-panel">
+        <div class="panel-head">
+          <div>
+            <h2>验证结果</h2>
+            <p>报告上下文和生成正文的 deterministic checks</p>
+          </div>
+        </div>
+        <dl class="facts compact">
+          <dt>上下文</dt><dd>{{ pre_report_validation.status or "-" }}</dd>
+          <dt>正文</dt><dd>{{ report_validation.status or "-" }}</dd>
+          <dt>研究链路</dt><dd>{{ state.latest_research.research_validation.status or "-" }}</dd>
+          <dt>估算成本</dt><dd>${{ "%.4f"|format((state.latest_research.usage_summary.estimated_cost_usd or 0) | float) }}</dd>
+        </dl>
+        <div class="guard-checks">
+          {% for warning in (pre_report_validation.warnings or [])[:4] %}
+            <span class="fail">{{ warning }}</span>
+          {% endfor %}
+          {% for warning in (report_validation.warnings or [])[:4] %}
+            <span class="fail">{{ warning }}</span>
+          {% endfor %}
+        </div>
+      </article>
+    </div>
+
+    <div class="research-grid">
+      <article class="surface-panel">
+        <div class="panel-head">
+          <div>
+            <h2>观点记忆</h2>
+            <p>核心结论会转成可复盘 thesis，并在后续批次更新价格反馈</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>标的</th><th>主题</th><th>置信度</th><th>复盘</th><th>下次检查</th></tr>
+            </thead>
+            <tbody>
+              {% for row in state.recent.thesis_logs[:8] %}
+                <tr>
+                  <td>{{ row.symbol }}</td>
+                  <td>{{ row.theme }}</td>
+                  <td class="numeric">{{ "%.2f"|format(row.confidence or 0) }}</td>
+                  <td>{{ row.reflection or row.thesis }}</td>
+                  <td>{{ row.review_date or "-" }}</td>
+                </tr>
+              {% else %}
+                <tr><td colspan="5" class="empty">还没有 thesis 记忆。</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </article>
+
+      <article class="surface-panel">
+        <div class="panel-head">
+          <div>
+            <h2>基本面与催化</h2>
+            <p>{{ state.config.fundamentals_provider_mode }} fundamentals · {{ state.config.catalyst_provider_mode }} catalysts</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>标的</th><th>类型</th><th>状态/日期</th><th>来源</th></tr>
+            </thead>
+            <tbody>
+              {% for row in (state.report_context.fundamental_snapshots or state.recent.fundamental_snapshots)[:5] %}
+                <tr>
+                  <td>{{ row.symbol }}</td>
+                  <td>fundamental</td>
+                  <td><span class="pill {{ row.status }}">{{ status_label(row.status) }}</span></td>
+                  <td>{{ row.provider }}</td>
+                </tr>
+              {% endfor %}
+              {% for row in (state.report_context.catalyst_events or state.recent.catalyst_events)[:5] %}
+                <tr>
+                  <td>{{ row.symbol or "GLOBAL" }}</td>
+                  <td>{{ row.event_type }}</td>
+                  <td>{{ row.event_date or "-" }}</td>
+                  <td>{{ row.source }}</td>
+                </tr>
+              {% else %}
+                {% if not (state.report_context.fundamental_snapshots or state.recent.fundamental_snapshots) %}
+                  <tr><td colspan="4" class="empty">还没有基本面或催化数据。</td></tr>
+                {% endif %}
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </article>
+    </div>
+
+    <div class="research-grid">
+      <article class="surface-panel">
+        <div class="panel-head">
+          <div>
+            <h2>追踪</h2>
+            <p>研究链路的过程记录</p>
+          </div>
+        </div>
+        <ol class="trace">
+          {% for item in (state.report_context.research_trace or state.recent.research_trace)[:8] %}
+            <li>
+              <div class="trace-top">
+                <span class="trace-agent">{{ item.phase }}</span>
+                <span class="pill {{ item.entry_type }}">{{ status_label(item.entry_type) }}</span>
+              </div>
+              <p>{{ item.summary }}</p>
+            </li>
+          {% else %}
+            <li class="empty">还没有 trace 记录。</li>
+          {% endfor %}
+        </ol>
+      </article>
+
+      <article class="surface-panel">
+        <div class="panel-head">
+          <div>
+            <h2>评估与成本</h2>
+            <p>历史信号评估和估算 usage</p>
+          </div>
+        </div>
+        <dl class="facts compact">
+          {% set latest_backtest = state.recent.backtest_runs[0] if state.recent.backtest_runs else none %}
+          <dt>评估批次</dt><dd>{{ latest_backtest.id if latest_backtest else "-" }}</dd>
+          <dt>信号数</dt><dd>{{ latest_backtest.metrics_json.signal_count if latest_backtest else "-" }}</dd>
+          <dt>命中率</dt><dd>{{ latest_backtest.metrics_json.directional_hit_rate if latest_backtest else "-" }}</dd>
+          <dt>成本记录</dt><dd>{{ state.counts.cost_usage }}</dd>
+        </dl>
+        <div class="chips">
+          {% for workflow in available_workflows[:6] %}
+            <span>{{ workflow.name }}</span>
+          {% else %}
+            <span>工作流未启用</span>
+          {% endfor %}
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <section id="runs" class="section-block">
+    <div class="section-title">
+      <div>
+        <p class="eyebrow">任务运行</p>
+        <h2>后台任务</h2>
+        <p>任务状态保留为运维视图，避免和研究结论抢主视觉。</p>
+      </div>
+      <span class="muted" id="jobs-last-updated">自动刷新中</span>
+    </div>
+    <div class="surface-panel">
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>任务</th><th>状态</th><th>进度</th><th>尝试</th><th>关联批次</th><th>心跳</th><th>结束</th><th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="job-runs-body">
+            {% for row in state.recent.job_runs %}
+              <tr>
+                <td>
+                  <a href="{{ row.detail_url }}">#{{ row.id }}</a>
+                  <span>{{ row.job_type_label }}</span>
+                </td>
+                <td><span class="pill {{ row.status }}">{{ row.status_label }}</span></td>
+                <td class="progress-cell">
+                  <div class="progress-meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ row.progress.percent }}">
+                    <span style="width: {{ row.progress.percent }}%"></span>
+                  </div>
+                  <div class="progress-copy">
+                    <strong>{{ row.progress.current_step_label }}</strong>
+                    <span>{{ row.progress.percent }}%</span>
+                  </div>
+                  <p>{{ row.progress.message }}</p>
+                </td>
+                <td>{{ row.attempt_count }}/{{ row.max_attempts }}</td>
+                <td class="mono">
+                  {% if row.cycle_id %}
+                    <a href="{{ row.cycle_url }}">{{ row.cycle_id }}</a>
+                  {% else %}
+                    -
+                  {% endif %}
+                </td>
+                <td>{{ row.heartbeat_at or row.started_at or "-" }}</td>
+                <td>{{ row.ended_at or "-" }}</td>
+                <td>
+                  {% if row.can_rerun %}
+                    <form class="inline-form" method="post" action="{{ row.retry_url }}">
+                      <button class="compact" type="submit">重跑</button>
+                    </form>
+                  {% else %}
+                    <span class="muted">-</span>
+                  {% endif %}
+                </td>
+              </tr>
+            {% else %}
+              <tr><td colspan="8" class="empty">还没有后台任务记录。</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section id="execution" class="section-block execution-zone">
+    <div class="section-title">
+      <div>
+        <p class="eyebrow">执行层</p>
+            <h2>交易执行，仅辅助</h2>
+            <p>交易、券商连接和下单护栏保留在底部；默认定时任务不主动提交 paper execution。</p>
+      </div>
+      {% if state.controls.execution_guard.allowed %}
+        <span class="pill ok">可下单</span>
+      {% else %}
+        <span class="pill blocked">已阻断</span>
+      {% endif %}
+    </div>
+
+    <div class="research-grid">
+      <article class="surface-panel">
+        <div class="panel-head">
+          <div>
+            <h2>券商连接</h2>
+            <p>Alpaca Paper 账户与美股时钟</p>
+          </div>
+          {% if state.broker.ok %}
+            <span class="pill ok">已连接</span>
+          {% else %}
+            <span class="pill failed">未连接</span>
+          {% endif %}
+        </div>
+        {% if state.broker.ok %}
+          <dl class="facts">
+            <dt>权益</dt><dd>${{ "%.2f"|format(state.broker.account.equity) }}</dd>
+            <dt>现金</dt><dd>${{ "%.2f"|format(state.broker.account.cash) }}</dd>
+            <dt>购买力</dt><dd>${{ "%.2f"|format(state.broker.account.buying_power) }}</dd>
+            <dt>市场状态</dt><dd>{{ bool_label(state.broker.clock.is_open) }}</dd>
+          </dl>
+        {% else %}
+          <p class="empty">{{ state.broker.error }}</p>
+        {% endif %}
+      </article>
+
+      <article class="surface-panel">
+        <div class="panel-head">
+          <div>
+            <h2>策略信号与订单</h2>
+            <p>交易层输出摘要</p>
+          </div>
+        </div>
+        <dl class="facts compact">
+          <dt>信号</dt><dd>{{ state.counts.signals }}</dd>
+          <dt>订单建议</dt><dd>{{ state.counts.order_proposals }}</dd>
+          <dt>风险决策</dt><dd>{{ state.counts.risk_decisions }}</dd>
+          <dt>订单</dt><dd>{{ state.counts.orders }}</dd>
+        </dl>
+      </article>
+    </div>
+
+    <div class="control-grid">
+      <div class="control-item">
+        <span>自动下单开关</span>
+        <strong>
+          {% if state.controls.auto_trading.enabled %}
+            已开启
+          {% else %}
+            已暂停
+          {% endif %}
+        </strong>
+        <p>{{ state.controls.auto_trading.reason or "无备注" }}</p>
+        {% if state.controls.auto_trading.enabled %}
+          <form method="post" action="/controls/auto_trading/paused">
+            <button class="danger" type="submit">暂停自动下单</button>
+          </form>
+        {% else %}
+          <form method="post" action="/controls/auto_trading/enabled">
+            <button class="primary" type="submit">恢复自动下单</button>
+          </form>
+        {% endif %}
+      </div>
+      <div class="control-item">
+        <span>下单准入</span>
+        <strong>{{ state.controls.execution_guard.reason }}</strong>
+        <p>
+          时段校验：
+          {% if state.config.require_market_open_for_paper_execution %}已开启{% else %}已关闭{% endif %}
+          · 超时订单 {{ state.config.stale_order_cancel_minutes }} 分钟标记
+        </p>
+      </div>
+      <form class="control-item execution-form" method="post" action="/actions/proposals">
+        <span>订单建议</span>
+        <strong>基于研究信号生成订单建议</strong>
+        <button type="submit">生成订单建议</button>
+      </form>
+      <form class="control-item execution-form" method="post" action="/actions/reconciliation">
+        <span>对账</span>
+        <strong>同步 Paper 账户订单和持仓</strong>
+        <button type="submit">盘后对账</button>
+      </form>
+      <form class="control-item execution-form" method="post" action="/actions/paper_execution?confirmed=paper">
+        <span>Paper 执行</span>
+        <strong>手动提交已通过风控的 QQQ 纸面订单</strong>
+        <label class="confirm-check">
+          <input type="checkbox" required />
+          <span>我确认这是 Alpaca Paper 账户下单</span>
+        </label>
+        <button class="primary" type="submit">纸面下单</button>
+      </form>
+    </div>
+    {% if state.controls.execution_guard.checks %}
+      <div class="guard-checks">
+        {% for check in state.controls.execution_guard.checks %}
+          <span class="{% if check.passed %}pass{% else %}fail{% endif %}">
+            {{ check.reason }}
+          </span>
+        {% endfor %}
+      </div>
+    {% endif %}
+  </section>
+    </div>
+  </div>
+{% endblock %}

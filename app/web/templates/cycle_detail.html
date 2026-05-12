@@ -1,0 +1,512 @@
+{% extends "base.html" %}
+
+{% block title %}批次详情 · {{ state.cycle_id }}{% endblock %}
+{% block eyebrow %}Cycle Research Detail{% endblock %}
+{% block page_title %}批次详情{% endblock %}
+{% block subline %}<span class="mono">{{ state.cycle_id }}</span>{% endblock %}
+{% block actions_label %}详情页导航{% endblock %}
+{% block actions %}
+  <a class="button-link" href="/">返回研究日报</a>
+  <a class="button-link" href="/api/cycles/{{ state.cycle_id }}">查看 JSON</a>
+{% endblock %}
+
+{% block main %}
+      <section class="section-title">
+        <div>
+          <h2>运行复盘</h2>
+          <p>从行情快照、Agent 输出、策略信号到订单和日报，按同一个批次串起来看。</p>
+        </div>
+      </section>
+
+      <section class="grid">
+        <article class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>批次信息</h2>
+              <p>strategy_runs 中保存的运行元数据</p>
+            </div>
+            {% if state.run %}
+              <span class="pill {{ state.run.status }}">{{ status_label(state.run.status) }}</span>
+            {% endif %}
+          </div>
+          {% if state.run %}
+            <dl class="facts">
+              <dt>批次</dt><dd class="mono">{{ state.run.cycle_id }}</dd>
+              <dt>模式</dt><dd>{{ state.run.mode }}</dd>
+              <dt>开始</dt><dd>{{ state.run.started_at }}</dd>
+              <dt>结束</dt><dd>{{ state.run.ended_at or "运行中" }}</dd>
+            </dl>
+          {% else %}
+            <p class="empty">没有找到这个批次的 strategy run。</p>
+          {% endif %}
+        </article>
+
+        <article class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>关联后台任务</h2>
+              <p>从网页启动并关联到该批次的任务</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>任务</th><th>状态</th><th>尝试</th><th>心跳</th><th>结束</th><th>操作</th></tr>
+              </thead>
+              <tbody>
+                {% for row in state.job_runs %}
+                  <tr>
+                    <td><a href="/jobs/{{ row.id }}">#{{ row.id }} {{ action_label(row.job_type) }}</a></td>
+                    <td><span class="pill {{ row.status }}">{{ status_label(row.status) }}</span></td>
+                    <td>{{ row.attempt_count }}/{{ row.max_attempts }}</td>
+                    <td>{{ row.heartbeat_at or row.started_at or "-" }}</td>
+                    <td>{{ row.ended_at or "-" }}</td>
+                    <td>
+                      {% if row.can_rerun %}
+                        <form class="inline-form" method="post" action="{{ row.retry_url }}">
+                          <button class="compact" type="submit">重跑</button>
+                        </form>
+                      {% else %}
+                        <span class="muted">-</span>
+                      {% endif %}
+                    </td>
+                  </tr>
+                {% else %}
+                  <tr><td colspan="6" class="empty">这个批次还没有关联后台任务。</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+
+      <section class="grid wide-left">
+        <article class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>Agent 流程</h2>
+              <p>每个 Agent 的执行状态和摘要</p>
+            </div>
+          </div>
+          {% if state.research.agent_trace %}
+            <ol class="trace">
+              {% for item in state.research.agent_trace %}
+                <li>
+                  <div class="trace-top">
+                    <span class="trace-agent">{{ agent_label(item.agent) }}</span>
+                    <span class="pill {{ item.status }}">{{ status_label(item.status) }}</span>
+                  </div>
+                  <p>{{ item.summary }}</p>
+                </li>
+              {% endfor %}
+            </ol>
+          {% else %}
+            <p class="empty">这个批次没有保存 Agent 流程。</p>
+          {% endif %}
+        </article>
+
+        <article class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>风险评估</h2>
+              <p>风险等级、置信度和风险标签</p>
+            </div>
+          </div>
+          {% set risk = state.research.risk_assessment %}
+          {% if risk %}
+            <dl class="facts compact">
+              <dt>等级</dt><dd>{{ risk.overall_risk_level }}</dd>
+              <dt>置信度</dt><dd>{{ risk.confidence }}</dd>
+              <dt>暴露系数</dt><dd>{{ risk.exposure_modifier }}</dd>
+            </dl>
+            <div class="chips">
+              {% for flag in risk.risk_flags %}
+                <span>{{ flag }}</span>
+              {% endfor %}
+            </div>
+          {% else %}
+            <p class="empty">没有风险评估。</p>
+          {% endif %}
+        </article>
+      </section>
+
+      <section class="grid wide-left">
+        <article class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>LangGraph 持久化</h2>
+              <p>PostgreSQL checkpointer 保存的 graph state</p>
+            </div>
+            {% if state.checkpoints.enabled and not state.checkpoints.error %}
+              <span class="pill ok">已启用</span>
+            {% elif state.checkpoints.enabled %}
+              <span class="pill failed">读取失败</span>
+            {% else %}
+              <span class="pill pending">未启用</span>
+            {% endif %}
+          </div>
+          <dl class="facts">
+            <dt>Thread ID</dt><dd class="mono">{{ state.checkpoints.thread_id }}</dd>
+            <dt>Checkpointer</dt><dd>{{ state.research.langgraph_checkpointer or "memory" }}</dd>
+            <dt>历史数量</dt><dd>{{ state.checkpoints.history | length }}</dd>
+            <dt>错误</dt><dd>{{ state.checkpoints.error or "-" }}</dd>
+          </dl>
+        </article>
+
+        <article class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>最新 Graph State</h2>
+              <p>最近一次 checkpoint 的 values 摘要</p>
+            </div>
+          </div>
+          {% if state.checkpoints.latest %}
+            <dl class="facts compact">
+              <dt>下一步</dt><dd>{{ state.checkpoints.latest.next or [] }}</dd>
+              <dt>时间</dt><dd>{{ state.checkpoints.latest.created_at or "-" }}</dd>
+            </dl>
+          {% else %}
+            <p class="empty">暂无 checkpoint state。</p>
+          {% endif %}
+        </article>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <h2>Checkpoint History</h2>
+            <p>最近保存的 LangGraph 状态快照</p>
+          </div>
+        </div>
+        {% if state.checkpoints.history %}
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>序号</th><th>下一步</th><th>时间</th><th>Metadata</th></tr>
+              </thead>
+              <tbody>
+                {% for item in state.checkpoints.history %}
+                  <tr>
+                    <td>#{{ loop.index }}</td>
+                    <td>{{ item.next or [] }}</td>
+                    <td>{{ item.created_at or "-" }}</td>
+                    <td><pre class="inline-json">{{ json_pretty(item.metadata) }}</pre></td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% else %}
+          <p class="empty">暂无 checkpoint history。</p>
+        {% endif %}
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <h2>研究摘要</h2>
+            <p>该批次的 ResearchGraph 中文摘要</p>
+          </div>
+        </div>
+        {% if state.research.daily_summary %}
+          <pre class="summary">{{ state.research.daily_summary }}</pre>
+        {% else %}
+          <p class="empty">这个批次没有研究摘要。</p>
+        {% endif %}
+      </section>
+
+      <section class="table-grid">
+        <article class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>行情快照</h2>
+              <p>传入 Agent 和策略层的市场特征</p>
+            </div>
+          </div>
+          <pre class="json-block">{{ json_pretty(state.research.market_snapshot) }}</pre>
+        </article>
+
+        <article class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>主管计划</h2>
+              <p>Supervisor 对本次研究的任务拆分</p>
+            </div>
+          </div>
+          <pre class="json-block">{{ json_pretty(state.research.supervisor_plan) }}</pre>
+        </article>
+      </section>
+
+      <section class="table-grid">
+        <article class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>账户快照</h2>
+              <p>对账保存的权益、现金和购买力</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>权益</th><th>现金</th><th>购买力</th><th>组合价值</th><th>时间</th></tr>
+              </thead>
+              <tbody>
+                {% for row in state.account_snapshots %}
+                  <tr>
+                    <td>{{ row.equity }}</td>
+                    <td>{{ row.cash }}</td>
+                    <td>{{ row.buying_power }}</td>
+                    <td>{{ row.portfolio_value }}</td>
+                    <td>{{ row.ts }}</td>
+                  </tr>
+                {% else %}
+                  <tr><td colspan="5" class="empty">这个批次没有账户快照。</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </article>
+
+        <article class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>持仓快照</h2>
+              <p>对账保存的标的持仓和未实现盈亏</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>标的</th><th>数量</th><th>市值</th><th>未实现盈亏</th><th>时间</th></tr>
+              </thead>
+              <tbody>
+                {% for row in state.positions %}
+                  <tr>
+                    <td>{{ row.symbol }}</td>
+                    <td>{{ row.qty }}</td>
+                    <td>{{ row.market_value }}</td>
+                    <td>{{ row.unrealized_pl }}</td>
+                    <td>{{ row.ts }}</td>
+                  </tr>
+                {% else %}
+                  <tr><td colspan="5" class="empty">这个批次没有持仓快照。</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <h2>结构化事件</h2>
+            <p>LLM events 表中的事件输出</p>
+          </div>
+        </div>
+        <div class="events">
+          {% for row in state.events %}
+            <div class="event-row">
+              <div class="event-top">
+                <strong>{{ row.symbol or "全局" }}</strong>
+                <span>{{ row.event_type }} · {{ row.direction }} · {{ row.confidence }}</span>
+              </div>
+              <p>{{ row.summary }}</p>
+              <div class="chips">
+                {% for flag in row.risk_flags %}
+                  <span>{{ flag }}</span>
+                {% endfor %}
+              </div>
+            </div>
+          {% else %}
+            <p class="empty">这个批次没有结构化事件。</p>
+          {% endfor %}
+        </div>
+      </section>
+
+      <section class="table-grid">
+        <article class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>新闻输入</h2>
+              <p>本次 ResearchGraph 使用的新闻条目</p>
+            </div>
+          </div>
+          <div class="events">
+            {% for row in state.news %}
+              <div class="event-row">
+                <div class="event-top">
+                  <strong>{{ row.symbol or "全局" }}</strong>
+                  <span>{{ row.source }} · {{ row.published_at or "-" }}</span>
+                </div>
+                <p>{{ row.title }}</p>
+                {% if row.text %}<p>{{ row.text }}</p>{% endif %}
+              </div>
+            {% else %}
+              <p class="empty">这个批次没有新闻输入。</p>
+            {% endfor %}
+          </div>
+        </article>
+
+        <article class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>策略信号</h2>
+              <p>目标仓位和生成原因</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>标的</th><th>信号</th><th>目标权重</th><th>置信度</th></tr>
+              </thead>
+              <tbody>
+                {% for row in state.signals %}
+                  <tr>
+                    <td>{{ row.symbol }}</td>
+                    <td>{{ row.signal }}</td>
+                    <td>{{ "%.2f"|format(row.target_weight) }}</td>
+                    <td>{{ "%.2f"|format(row.confidence) }}</td>
+                  </tr>
+                {% else %}
+                  <tr><td colspan="4" class="empty">这个批次没有策略信号。</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+
+      <section class="table-grid">
+        <article class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>订单建议</h2>
+              <p>Portfolio engine 生成的建议单</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>标的</th><th>方向</th><th>数量</th><th>金额</th><th>限价</th><th>状态</th></tr>
+              </thead>
+              <tbody>
+                {% for row in state.proposals %}
+                  <tr>
+                    <td>{{ row.symbol }}</td>
+                    <td>{{ row.side }}</td>
+                    <td>{{ row.qty or "-" }}</td>
+                    <td>{{ row.notional or "-" }}</td>
+                    <td>{{ row.limit_price or "-" }}</td>
+                    <td><span class="pill {{ row.status }}">{{ status_label(row.status) }}</span></td>
+                  </tr>
+                {% else %}
+                  <tr><td colspan="6" class="empty">这个批次没有订单建议。</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </article>
+
+        <article class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>风控结果</h2>
+              <p>Risk engine 对建议单的审核</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>建议单</th><th>结果</th><th>原因</th></tr>
+              </thead>
+              <tbody>
+                {% for row in state.risk_decisions %}
+                  <tr>
+                    <td>#{{ row.proposal_id }}</td>
+                    <td>{{ "通过" if row.approved else "拒绝" }}</td>
+                    <td>{{ row.reason }}</td>
+                  </tr>
+                {% else %}
+                  <tr><td colspan="3" class="empty">这个批次没有风控结果。</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+
+      <section class="table-grid">
+        <article class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>实际订单</h2>
+              <p>提交到 Alpaca Paper 后的本地订单记录</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>标的</th><th>方向</th><th>数量</th><th>限价</th><th>状态</th></tr>
+              </thead>
+              <tbody>
+                {% for row in state.orders %}
+                  <tr>
+                    <td>{{ row.symbol }}</td>
+                    <td>{{ row.side }}</td>
+                    <td>{{ row.qty }}</td>
+                    <td>{{ row.limit_price }}</td>
+                    <td><span class="pill {{ row.status }}">{{ status_label(row.status) }}</span></td>
+                  </tr>
+                {% else %}
+                  <tr><td colspan="5" class="empty">这个批次没有实际订单。</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </article>
+
+        <article class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>订单状态事件</h2>
+              <p>对账或 broker 同步写入的订单状态</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>订单</th><th>事件</th><th>状态</th><th>观察时间</th></tr>
+              </thead>
+              <tbody>
+                {% for row in state.order_events %}
+                  <tr>
+                    <td class="mono">{{ row.client_order_id or row.broker_order_id }}</td>
+                    <td>{{ row.event_type }}</td>
+                    <td>{{ row.status }}</td>
+                    <td>{{ row.observed_at }}</td>
+                  </tr>
+                {% else %}
+                  <tr><td colspan="4" class="empty">这个批次没有订单状态事件。</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <h2>日报</h2>
+            <p>与该批次关联的报告</p>
+          </div>
+        </div>
+        {% if state.latest_report %}
+          <h3>{{ state.latest_report.title }}</h3>
+          <pre class="summary">{{ state.latest_report.content }}</pre>
+        {% else %}
+          <p class="empty">这个批次没有关联日报。</p>
+        {% endif %}
+      </section>
+{% endblock %}
